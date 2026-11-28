@@ -15,9 +15,9 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         User::factory()->create([
-            'name'          => 'Code.',
-            'email'         => 'code@dev.io',
-            'mobile_number' => '1234567890',
+            'name'          => 'Admin',
+            'email'         => 'admin@printorox.com',
+            'mobile_number' => '9787480936',
             'type'          => 'admin',
         ]);
 

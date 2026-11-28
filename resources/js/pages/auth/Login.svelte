@@ -26,8 +26,13 @@
 
 <AppHead title="Log in" />
 
-<AuthBase title="Welcome back" description="Sign in to manage your PrintSecure shop">
-    <div class="mb-6 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#2f8f5b]">
+<AuthBase
+    title="Welcome back"
+    description="Sign in to manage your PrintSecure shop"
+>
+    <div
+        class="mb-6 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#2f8f5b]"
+    >
         <span class="h-2 w-2 rounded-full bg-[#3fb56b]"></span>
         Secure shop access
     </div>
@@ -45,17 +50,16 @@
         {#snippet children({ errors, processing })}
             <div class="grid gap-6">
                 <div class="grid gap-2">
-                    <Label for="email">Email address</Label>
+                    <Label for="email">Phone No / Email address</Label>
                     <Input
-                        id="email"
-                        type="email"
+                        type="text"
                         name="email"
                         required
-                        autocomplete="email"
-                        placeholder="email@example.com"
+                        autocomplete="username"
+                        placeholder="Phone No / Email address"
                         class="h-12 rounded-xl border-[#d7e0d9] bg-[#fbfcfa] focus-visible:ring-[#2f8f5b]"
                     />
-                    <InputError message={errors.email} />
+                    <InputError message={errors.user_id} />
                 </div>
 
                 <div class="grid gap-2">
@@ -88,7 +92,7 @@
 
                 <Button
                     type="submit"
-                        class="mt-4 h-12 w-full rounded-xl bg-[#2f8f5b] font-bold text-white shadow-[0_8px_20px_rgba(47,143,91,0.2)] hover:bg-[#26794b]"
+                    class="mt-4 h-12 w-full rounded-xl bg-[#2f8f5b] font-bold text-white shadow-[0_8px_20px_rgba(47,143,91,0.2)] hover:bg-[#26794b]"
                     disabled={processing}
                     data-test="login-button"
                 >
@@ -100,7 +104,11 @@
             {#if canRegister}
                 <div class="text-center text-sm text-muted-foreground">
                     Don't have an account?
-                    <TextLink href={register()} class="underline underline-offset-4">Register Shop</TextLink>
+                    <TextLink
+                        href={register()}
+                        class="underline underline-offset-4"
+                        >Register Shop</TextLink
+                    >
                 </div>
             {/if}
         {/snippet}
