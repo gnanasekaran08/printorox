@@ -1,8 +1,7 @@
 <?php
+
 namespace App\Models;
 
-use App\Models\Attachment;
-use App\Models\Shop;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -40,5 +39,26 @@ class PrintJob extends Model
     public function attachments()
     {
         return $this->hasMany(Attachment::class);
+    }
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'is_color' => 'boolean',
+            'is_double_sided' => 'boolean',
+            'is_portrait' => 'boolean',
+            'total_cost' => 'decimal:2',
+            'total_pages' => 'integer',
+            'total_copies' => 'integer',
+            'submitted_at' => 'datetime',
+            'completed_at' => 'datetime',
+            'otp_expires_at' => 'datetime',
+            'removed_at' => 'datetime',
+        ];
     }
 }

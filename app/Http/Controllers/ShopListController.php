@@ -91,4 +91,85 @@ class ShopListController extends Controller
             return redirect()->back()->withErrors(['error' => 'Failed to delete shop. Please try again later. ERROR: ' . $e->getMessage()]);
         }
     }
+
+    /**
+     * API endpoint to list shops for desktop app and external clients.
+     */
+    public function apiIndex(Request $request)
+    {
+        try {
+            $shops = Shop::query()->withCount('today_print_jobs')->orderBy('created_at', 'desc')->get()->map(function ($shop) {
+                return [
+                    'id' => $shop->id,
+                    'name' => $shop->name,
+                    'code' => substr($shop->uuid, 0, 6),
+                    'uuid' => $shop->uuid,
+                    'location' => 'Counter Store',
+                    'status' => 'Active',
+                    'normal_print_price' => (float) $shop->normal_print_price,
+                    'color_print_price' => (float) $shop->color_print_price,
+                    'double_sided_print_price' => (float) $shop->double_sided_print_price,
+                    'today_prints' => $shop->today_print_jobs_count,
+                ];
+            });
+
+            return response()->json([
+                'status' => 'success',
+                'data' => $shops,
+            ]);
+        } catch (Exception $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to fetch shops: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * API endpoint to create a shop from desktop app.
+     */
+    public function apiStore(Request $request)
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'normal_print_price' => 'nullable|numeric|min:0',
+            'color_print_price' => 'nullable|numeric|min:0',
+            'double_sided_print_price' => 'nullable|numeric|min:0',
+        ]);
+
+        try {
+            $firstUser = \App\Models\User::first();
+            $userId = auth()->id() ?? ($firstUser ? $firstUser->id : 1);
+
+            $shop = Shop::query()->create([
+                'uuid' => (string) Str::uuid(),
+                'name' => $validated['name'],
+                'normal_print_price' => $validated['normal_print_price'] ?? 5.00,
+                'color_print_price' => $validated['color_print_price'] ?? 10.00,
+                'double_sided_print_price' => $validated['double_sided_print_price'] ?? 8.00,
+                'user_id' => $userId,
+                'created_by' => $userId,
+            ]);
+
+            return response()->json([
+                'status' => 'success',
+                'data' => [
+                    'id' => $shop->id,
+                    'name' => $shop->name,
+                    'code' => substr($shop->uuid, 0, 6),
+                    'uuid' => $shop->uuid,
+                    'location' => 'Counter Store',
+                    'status' => 'Active',
+                    'normal_print_price' => (float) $shop->normal_print_price,
+                    'color_print_price' => (float) $shop->color_print_price,
+                    'today_prints' => 0,
+                ],
+            ]);
+        } catch (Exception $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to create shop: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
 }

@@ -248,23 +248,40 @@
                 <ul class="space-y-2">
                     {#each files as file}
                         <li
-                            class="flex items-center gap-3 rounded-lg border p-3"
+                            class="flex flex-col gap-2 rounded-lg border p-3"
                         >
-                            <div class="flex gap-1">
-                                <Files class="h-5 w-5 text-slate-500" />
+                            <div class="flex items-center gap-2">
+                                <Files class="h-4 w-4 shrink-0 text-slate-500" />
                                 <span
-                                    class="text-sm text-slate-600 text-truncate block max-w-xs"
+                                    class="text-sm font-medium text-slate-700 truncate block max-w-xs"
                                 >
                                     {file.filename}
                                 </span>
+                                <a
+                                    href={"javascript:void(0)"}
+                                    class="ml-auto text-sm font-semibold text-blue-600 hover:underline"
+                                    onclick={() => printFile(file)}
+                                >
+                                    Print
+                                </a>
                             </div>
-                            <a
-                                href={"javascript:void(0)"}
-                                class="ml-auto text-sm text-blue-600 hover:underline"
-                                onclick={() => printFile(file)}
-                            >
-                                Print
-                            </a>
+                            <div class="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                                <span class="badge badge-xs badge-outline">
+                                    {file.no_of_copies ?? 1} {(file.no_of_copies ?? 1) > 1 ? 'copies' : 'copy'}
+                                </span>
+                                <span class="badge badge-xs {file.is_color_print ? 'badge-warning text-orange-800' : 'badge-ghost'}">
+                                    {file.is_color_print ? 'Color' : 'B&W'}
+                                </span>
+                                <span class="badge badge-xs badge-ghost">
+                                    {file.printed_pages === 'specific'
+                                        ? `Pages: ${file.specific_pages || 'all'}`
+                                        : file.printed_pages === 'odd'
+                                          ? 'Odd pages'
+                                          : file.printed_pages === 'even'
+                                            ? 'Even pages'
+                                            : 'All pages'}
+                                </span>
+                            </div>
                         </li>
                     {/each}
                 </ul>
