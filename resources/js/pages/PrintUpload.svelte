@@ -27,6 +27,7 @@
     import toast, { Toaster } from 'svelte-french-toast';
     import AppHead from '@/components/AppHead.svelte';
     import AppLogoIcon from '@/components/AppLogoIcon.svelte';
+    import { Settings } from '@lucide/svelte';
 
     let {
         shop = null,
@@ -48,6 +49,17 @@
         'upload',
     );
     let files = $state<File[]>([]);
+    let fileSettings = $state<
+        Array<{
+            copies: number;
+            is_color: boolean;
+            double_sided: boolean;
+            orientation: 'portrait' | 'landscape';
+            paper_size: 'A4' | 'A3';
+            file_index: number;
+            pages: string;
+        }>
+    >([]);
     let copies = $state(1);
     let isColor = $state(false);
     let isUploading = $state(false);
@@ -339,6 +351,11 @@
         },
         { label: 'Collect your printed documents' },
     ];
+
+    const viewFilePrintingSetting = (index: number) => {
+        console.log('[viewFilePrintingSetting] file index', index);
+        currentStep = 'settings';
+    };
 </script>
 
 <AppHead title="Print Documents">
@@ -463,13 +480,23 @@
                                         {formatFileSize(file.size)}
                                     </p>
                                 </div>
+
                                 <button
+                                    type="button"
+                                    onclick={() =>
+                                        viewFilePrintingSetting(index)}
+                                    class="btn btn-circle btn-ghost btn-sm"
+                                >
+                                    <Settings class="h-4 w-4" />
+                                </button>
+
+                                <!-- <button
                                     type="button"
                                     onclick={() => removeFile(index)}
                                     class="btn btn-circle btn-ghost btn-sm text-red-500"
                                 >
                                     <Trash2 class="h-4 w-4" />
-                                </button>
+                                </button> -->
                             </div>
                         {/each}
                     </div>
