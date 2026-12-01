@@ -17,6 +17,12 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::prefix('v1')->group(function () {
+    // Shop Operations
+    Route::get('shops', [ShopListController::class, 'apiIndex'])->name('api.shops.index');
+    Route::post('shops', [ShopListController::class, 'apiStore'])->name('api.shops.store');
+    Route::put('shops/{id}/pricing', [ShopListController::class, 'apiUpdatePricing'])->name('api.shops.pricing.update');
+    Route::post('shops/{id}/pricing', [ShopListController::class, 'apiUpdatePricing']);
+
     // Print Job Lifecycle
     Route::post('print/upload', [PrintController::class, 'upload'])->name('api.print.upload');
     Route::post('print/pay', [PrintController::class, 'processPayment'])->name('api.print.pay');

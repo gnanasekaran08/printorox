@@ -27,6 +27,7 @@ PrintSecure connects customer smartphones directly to print shop counters. Custo
   - [4. Lookup Print Job Status](#4-lookup-print-job-status)
   - [5. Mark Job as Completed](#5-mark-job-as-completed)
   - [6. Delete Print Job & Clean Storage](#6-delete-print-job--clean-storage)
+  - [7. Configure Printout Cost Rates](#7-configure-printout-cost-rates)
 - [Database Schema Updates](#database-schema-updates)
 - [Tech Stack](#tech-stack)
 - [Installation & Setup](#installation--setup)
@@ -493,6 +494,43 @@ Purges uploaded physical files from storage disk and marks `removed_at = now()`.
 
 ---
 
+### 7. Configure Printout Cost Rates
+**`PUT /api/v1/shops/{id}/pricing`** *or* **`POST /api/v1/shops/{id}/pricing`**
+
+Allows admin or desktop client to configure per-page printout rates for a specific shop.
+
+**Payload:**
+```json
+{
+  "normal_print_price": 2.00,
+  "color_print_price": 10.00,
+  "double_sided_print_price": 1.50
+}
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `normal_print_price` | numeric (min: 0) | Yes | Black & White per-page rate in ₹ |
+| `color_print_price` | numeric (min: 0) | Yes | Full Color per-page rate in ₹ |
+| `double_sided_print_price` | numeric (min: 0) | Yes | Double-sided / duplex rate in ₹ |
+
+**Success Response (200 OK):**
+```json
+{
+  "status": "success",
+  "message": "Print pricing configuration updated successfully.",
+  "shop": {
+    "id": 1,
+    "name": "Central Print Shop",
+    "normal_print_price": "2.00",
+    "color_print_price": "10.00",
+    "double_sided_print_price": "1.50"
+  }
+}
+```
+
+---
+
 ## Database Schema Updates
 
 ### Attachments Table (`attachments`)
@@ -523,7 +561,7 @@ Added dedicated columns in migration `2026_11_30_151912_add_settings_columns_to_
 - **Desktop Client:** Electron 34, React 18, Tailwind CSS v4
 - **Icons:** Lucide Icons (`lucide-svelte`, `lucide-react`)
 - **Notifications:** `svelte-french-toast`
-- **Testing:** Pest PHP Framework v4 (53 passing tests, 279 assertions)
+- **Testing:** Pest PHP Framework v4 (58 passing tests, 306 assertions)
 - **Database:** MySQL / PostgreSQL / SQLite
 
 ---
