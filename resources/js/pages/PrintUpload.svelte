@@ -1,6 +1,5 @@
 <script lang="ts">
     import { page, router } from '@inertiajs/svelte';
-
     import {
         Upload,
         FileText,
@@ -22,11 +21,20 @@
         FileStack,
         IndianRupee,
         AlertTriangle,
+        Settings,
+        BookOpen,
     } from 'lucide-svelte';
     import { onMount } from 'svelte';
     import toast, { Toaster } from 'svelte-french-toast';
     import AppHead from '@/components/AppHead.svelte';
     import AppLogoIcon from '@/components/AppLogoIcon.svelte';
+
+    export interface FileSetting {
+        no_of_copies: number;
+        is_color_print: boolean;
+        printed_pages: 'all' | 'specific' | 'odd' | 'even';
+        specific_pages: string;
+    }
 
     let {
         shop = null,
@@ -44,12 +52,9 @@
     } = $props();
 
     // State
-    let currentStep = $state<'upload' | 'settings' | 'checkout' | 'success'>(
-        'upload',
-    );
+    let currentStep = $state<'upload' | 'settings' | 'checkout' | 'success'>('upload');
     let files = $state<File[]>([]);
-    let copies = $state(1);
-    let isColor = $state(false);
+    let fileSettings = $state<FileSetting[]>([]);
     let isUploading = $state(false);
     let isProcessingPayment = $state(false);
     let printJob = $state<any>(null);
@@ -65,56 +70,95 @@
     >([]);
     let showCachedJobs = $state(false);
 
+    // Sheet state for quick editing a single file
+    let editingFileIndex = $state<number | null>(null);
+    let showFileSettingsSheet = $state(false);
+
     const PRINT_JOB_CACHE_KEY = 'printsecure.printJob';
 
-    // Bottom sheet states
-    let showColorSheet = $state(false);
-
     // Pricing (in Rupees)
-    const pricePerPageBW = $state(
-        parseFloat(shop?.normal_print_price?.toString() || '0'),
+    const pricePerPageBW = $derived(
+        parseFloat(shop?.normal_print_price?.toString() || '5')
     );
-    const pricePerPageColor = $state(
-        parseFloat(shop?.color_print_price?.toString() || '0'),
-    );
-
-    // Computed
-    let estimatedPages = $derived(
-        files.reduce((acc, file) => {
-            const ext = file.name.split('.').pop()?.toLowerCase();
-            if (['jpg', 'jpeg', 'png'].includes(ext || '')) return acc + 1;
-            if (ext === 'pdf')
-                return acc + Math.max(1, Math.ceil(file.size / 1024 / 100));
-            return acc + Math.max(1, Math.ceil(file.size / 1024 / 50));
-        }, 0),
+    const pricePerPageColor = $derived(
+        parseFloat(shop?.color_print_price?.toString() || '15')
     );
 
-    let subtotal = $derived.by(() => {
-        console.log('Estimated Pages:', estimatedPages);
-        console.log('Copies:', copies);
-        console.log('Is Color:', isColor);
-        console.log('Price Per Page BW:', pricePerPageBW);
-        console.log('Price Per Page Color:', pricePerPageColor);
+    function getOriginalPages(file: File): number {
+        const ext = file.name.split('.').pop()?.toLowerCase();
+        if (['jpg', 'jpeg', 'png'].includes(ext || '')) return 1;
+        if (ext === 'pdf')
+            return Math.max(1, Math.ceil(file.size / 1024 / 100));
+        return Math.max(1, Math.ceil(file.size / 1024 / 50));
+    }
 
-        const price = isColor ? pricePerPageColor : pricePerPageBW;
-        const totalPages = estimatedPages * copies;
-        const total = totalPages * price;
+    function parseSpecificPagesCount(specific: string, originalPages: number): number {
+        if (!specific || !specific.trim()) return originalPages;
+        const selected = new Set<number>();
+        const parts = specific.split(',');
+        for (const part of parts) {
+            const trimmed = part.trim();
+            if (!trimmed) continue;
+            if (trimmed.includes('-')) {
+                const [startStr, endStr] = trimmed.split('-');
+                const start = parseInt(startStr, 10);
+                const end = parseInt(endStr, 10);
+                if (!isNaN(start) && !isNaN(end) && start > 0 && end >= start) {
+                    for (let p = start; p <= Math.min(end, originalPages); p++) {
+                        selected.add(p);
+                    }
+                }
+            } else {
+                const p = parseInt(trimmed, 10);
+                if (!isNaN(p) && p > 0 && p <= originalPages) {
+                    selected.add(p);
+                }
+            }
+        }
+        return selected.size > 0 ? selected.size : Math.max(1, Math.min(parts.length, originalPages));
+    }
 
-        console.log('Total:', total.toFixed(0));
-        return total;
-    });
+    function getPrintedPagesForFile(file: File, setting: FileSetting): number {
+        const orig = getOriginalPages(file);
+        if (orig <= 1) return 1;
+        if (setting.printed_pages === 'odd') return Math.ceil(orig / 2);
+        if (setting.printed_pages === 'even') return Math.max(1, Math.floor(orig / 2));
+        if (setting.printed_pages === 'specific') return parseSpecificPagesCount(setting.specific_pages, orig);
+        return orig;
+    }
+
+    function getCostForFile(file: File, setting: FileSetting): number {
+        const pages = getPrintedPagesForFile(file, setting);
+        const price = setting.is_color_print ? pricePerPageColor : pricePerPageBW;
+        return pages * setting.no_of_copies * price;
+    }
+
+    // Computed totals across all files
+    let totalJobPages = $derived(
+        files.reduce((acc, file, index) => {
+            const setting = fileSettings[index] || {
+                no_of_copies: 1,
+                is_color_print: false,
+                printed_pages: 'all',
+                specific_pages: '',
+            };
+            return acc + (getPrintedPagesForFile(file, setting) * setting.no_of_copies);
+        }, 0)
+    );
+
+    let subtotal = $derived(
+        files.reduce((acc, file, index) => {
+            const setting = fileSettings[index] || {
+                no_of_copies: 1,
+                is_color_print: false,
+                printed_pages: 'all',
+                specific_pages: '',
+            };
+            return acc + getCostForFile(file, setting);
+        }, 0)
+    );
+
     let total = $derived(subtotal.toFixed(2));
-
-    $inspect(
-        files,
-        copies,
-        isColor,
-        estimatedPages,
-        subtotal,
-        total,
-        pricePerPageBW,
-        pricePerPageColor,
-    );
 
     onMount(() => {
         try {
@@ -135,13 +179,28 @@
     const handleFileSelect = (event: Event) => {
         const input = event.target as HTMLInputElement;
         if (input.files) {
-            files = [...files, ...Array.from(input.files)];
+            const newFiles = Array.from(input.files);
+            const newSettings: FileSetting[] = newFiles.map(() => ({
+                no_of_copies: 1,
+                is_color_print: false,
+                printed_pages: 'all',
+                specific_pages: '',
+            }));
+            files = [...files, ...newFiles];
+            fileSettings = [...fileSettings, ...newSettings];
         }
         input.value = '';
     };
 
     const removeFile = (index: number) => {
         files = files.filter((_, i) => i !== index);
+        fileSettings = fileSettings.filter((_, i) => i !== index);
+        if (editingFileIndex === index) {
+            editingFileIndex = null;
+            showFileSettingsSheet = false;
+        } else if (editingFileIndex !== null && editingFileIndex > index) {
+            editingFileIndex--;
+        }
     };
 
     const formatFileSize = (bytes: number): string => {
@@ -158,8 +217,9 @@
         const formData = new FormData();
         files.forEach((file) => formData.append('files[]', file));
         formData.append('shop_uuid', shopUuid || '');
-        formData.append('copies', copies.toString());
-        formData.append('is_color', isColor ? '1' : '0');
+        formData.append('settings', JSON.stringify(fileSettings));
+        formData.append('copies', (fileSettings[0]?.no_of_copies || 1).toString());
+        formData.append('is_color', fileSettings.some((s) => s.is_color_print) ? '1' : '0');
         formData.append('is_double_sided', '0');
 
         try {
@@ -178,7 +238,7 @@
                 printJob = data.print_job;
                 currentStep = 'checkout';
             } else {
-                toast.error('Something went wrong. Please try again.', {
+                toast.error(data.message || 'Something went wrong. Please try again.', {
                     duration: 5000,
                     position: 'top-center',
                 });
@@ -214,7 +274,6 @@
             });
 
             const data = await response.json();
-            console.log('Payment response:', data);
             const status = data.status || 'error';
 
             if ('success' === status) {
@@ -318,16 +377,14 @@
                 position: 'top-center',
             });
         } catch (err) {
-            console.error('Payment failed:', err);
+            console.error('Delete failed:', err);
             toast.error(
-                'Failed to process payment. Please try again. ERROR : ' + err,
+                'Failed to delete files. Please try again. ERROR : ' + err,
                 {
                     duration: 5000,
                     position: 'top-center',
                 },
             );
-        } finally {
-            console.log('Delete print job request completed');
         }
     };
 
@@ -339,6 +396,11 @@
         },
         { label: 'Collect your printed documents' },
     ];
+
+    const viewFilePrintingSetting = (index: number) => {
+        editingFileIndex = index;
+        showFileSettingsSheet = true;
+    };
 </script>
 
 <AppHead title="Print Documents">
@@ -350,17 +412,18 @@
 <Toaster />
 <div
     data-theme="printsecure"
-    class="min-h-screen bg-gradient-to-b from-slate-50 to-white"
+    class="min-h-screen bg-gradient-to-b from-slate-50 to-white pb-12"
 >
     <!-- Header -->
     <header
-        class="sticky top-0 z-50 border-b border-slate-200/50 bg-white/80 px-4 py-3 backdrop-blur-xl"
+        class="sticky top-0 z-40 border-b border-slate-200/50 bg-white/80 px-4 py-3 backdrop-blur-xl"
     >
         <div class="mx-auto flex max-w-lg items-center gap-3">
             {#if currentStep !== 'upload' && currentStep !== 'success'}
                 <button
                     onclick={goBack}
                     class="btn btn-circle btn-ghost btn-sm"
+                    aria-label="Go back"
                 >
                     <ArrowLeft class="h-5 w-5" />
                 </button>
@@ -441,37 +504,91 @@
 
                 {#if files.length > 0}
                     <div class="space-y-3">
-                        <h3 class="font-semibold text-slate-800">
-                            Selected Files ({files.length})
-                        </h3>
+                        <div class="flex items-center justify-between">
+                            <h3 class="font-semibold text-slate-800">
+                                Selected Files ({files.length})
+                            </h3>
+                            <span class="text-xs text-slate-500">
+                                Tap <Settings class="inline h-3.5 w-3.5" /> to configure
+                            </span>
+                        </div>
                         {#each files as file, index (file.name + file.size + index)}
+                            {@const setting = fileSettings[index]}
                             <div
-                                class="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
+                                class="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition hover:border-slate-300"
                             >
-                                <div
-                                    class="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100"
-                                >
-                                    <FileText class="h-5 w-5 text-slate-600" />
-                                </div>
-                                <div class="min-w-0 flex-1">
-                                    <p
-                                        class="truncate text-sm font-medium text-slate-800"
+                                <div class="flex items-center gap-3">
+                                    <div
+                                        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100"
                                     >
-                                        {file.name}
-                                    </p>
-                                    <p class="text-xs text-slate-500">
-                                        {formatFileSize(file.size)}
-                                    </p>
+                                        <FileText class="h-5 w-5 text-slate-600" />
+                                    </div>
+                                    <div class="min-w-0 flex-1">
+                                        <p
+                                            class="truncate text-sm font-medium text-slate-800"
+                                        >
+                                            {file.name}
+                                        </p>
+                                        <p class="text-xs text-slate-500">
+                                            {formatFileSize(file.size)} • {getOriginalPages(file)} {getOriginalPages(file) === 1 ? 'page' : 'pages'}
+                                        </p>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        title="Configure settings"
+                                        onclick={() =>
+                                            viewFilePrintingSetting(index)}
+                                        class="btn btn-circle btn-ghost btn-sm text-slate-600 hover:text-violet-600"
+                                    >
+                                        <Settings class="h-4 w-4" />
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        title="Remove file"
+                                        onclick={() => removeFile(index)}
+                                        class="btn btn-circle btn-ghost btn-sm text-slate-400 hover:text-red-500"
+                                    >
+                                        <Trash2 class="h-4 w-4" />
+                                    </button>
                                 </div>
-                                <button
-                                    type="button"
-                                    onclick={() => removeFile(index)}
-                                    class="btn btn-circle btn-ghost btn-sm text-red-500"
-                                >
-                                    <Trash2 class="h-4 w-4" />
-                                </button>
+
+                                {#if setting}
+                                    <div class="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
+                                        <span class="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                                            {setting.no_of_copies} {setting.no_of_copies > 1 ? 'copies' : 'copy'}
+                                        </span>
+                                        <span class="rounded-md px-2 py-0.5 font-medium {setting.is_color_print ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-600'}">
+                                            {setting.is_color_print ? 'Color' : 'B&W'}
+                                        </span>
+                                        <span class="rounded-md bg-violet-100 px-2 py-0.5 font-medium text-violet-700">
+                                            {setting.printed_pages === 'all'
+                                                ? 'All pages'
+                                                : setting.printed_pages === 'odd'
+                                                  ? 'Odd pages'
+                                                  : setting.printed_pages === 'even'
+                                                    ? 'Even pages'
+                                                    : `Pages: ${setting.specific_pages || 'all'}`}
+                                        </span>
+                                        <span class="ml-auto font-semibold text-slate-700">
+                                            ₹{getCostForFile(file, setting).toFixed(2)}
+                                        </span>
+                                    </div>
+                                {/if}
                             </div>
                         {/each}
+                    </div>
+
+                    <!-- Summary & Proceed to Settings -->
+                    <div class="rounded-2xl bg-gradient-to-br from-slate-100 to-slate-50 p-4">
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm text-slate-600">Estimated Total</span>
+                            <span class="text-2xl font-bold text-slate-800">₹{total}</span>
+                        </div>
+                        <p class="mt-1 text-xs text-slate-500">
+                            {files.length} {files.length === 1 ? 'file' : 'files'} • {totalJobPages} total pages to print
+                        </p>
                     </div>
 
                     <button
@@ -479,16 +596,14 @@
                         onclick={() => (currentStep = 'settings')}
                         class="btn btn-lg w-full gap-2 bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-lg"
                     >
-                        Continue
-                        <span class="badge badge-sm bg-white/20 text-white">
-                            {estimatedPages} pages
-                        </span>
+                        Configure Print Settings
+                        <ChevronRight class="h-5 w-5" />
                     </button>
                 {/if}
             </div>
         {/if}
 
-        <!-- Step: Print Settings -->
+        <!-- Step: Print Settings (Each Upload Settings) -->
         {#if currentStep === 'settings'}
             <div class="space-y-6">
                 <div class="text-center">
@@ -501,82 +616,187 @@
                         Print Settings
                     </h1>
                     <p class="mt-2 text-slate-600">
-                        Customize your print options
+                        Configure copies, color, and pages for each document
                     </p>
                 </div>
 
-                <div class="space-y-4">
-                    <!-- Copies -->
-                    <div
-                        class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-                    >
-                        <div class="flex items-center gap-3">
+                <div class="space-y-5">
+                    {#each files as file, index (file.name + file.size + index)}
+                        {@const setting = fileSettings[index]}
+                        {#if setting}
                             <div
-                                class="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-100"
+                                class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-4"
                             >
-                                <Copy class="h-5 w-5 text-violet-600" />
-                            </div>
-                            <div class="flex-1">
-                                <p class="font-semibold text-slate-800">
-                                    Number of Copies
-                                </p>
-                                <p class="text-sm text-slate-500">
-                                    How many copies do you need?
-                                </p>
-                            </div>
-                            <div class="flex items-center gap-2">
-                                <button
-                                    onclick={() =>
-                                        (copies = Math.max(1, copies - 1))}
-                                    class="btn btn-circle btn-outline btn-sm"
-                                >
-                                    <Minus class="h-4 w-4" />
-                                </button>
-                                <span
-                                    class="w-8 text-center text-lg font-bold text-slate-800"
-                                    >{copies}</span
-                                >
-                                <button
-                                    onclick={() =>
-                                        (copies = Math.min(100, copies + 1))}
-                                    class="btn btn-circle btn-outline btn-sm"
-                                >
-                                    <Plus class="h-4 w-4" />
-                                </button>
-                            </div>
-                        </div>
-                    </div>
+                                <!-- File Header -->
+                                <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                                    <div class="flex items-center gap-2.5 min-w-0">
+                                        <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-violet-100 text-xs font-bold text-violet-700">
+                                            #{index + 1}
+                                        </div>
+                                        <div class="min-w-0">
+                                            <p class="truncate text-sm font-semibold text-slate-800">
+                                                {file.name}
+                                            </p>
+                                            <p class="text-xs text-slate-500">
+                                                {formatFileSize(file.size)} • {getOriginalPages(file)} original {getOriginalPages(file) === 1 ? 'page' : 'pages'}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        title="Remove file"
+                                        onclick={() => removeFile(index)}
+                                        class="btn btn-circle btn-ghost btn-xs text-slate-400 hover:text-red-500"
+                                    >
+                                        <Trash2 class="h-3.5 w-3.5" />
+                                    </button>
+                                </div>
 
-                    <!-- Color -->
-                    <button
-                        onclick={() => (showColorSheet = true)}
-                        class="w-full rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-all hover:border-violet-300 hover:shadow-md active:scale-[0.98]"
-                    >
-                        <div class="flex items-center gap-3">
-                            <div
-                                class="flex h-10 w-10 items-center justify-center rounded-xl {isColor
-                                    ? 'bg-gradient-to-br from-orange-400 to-pink-500'
-                                    : 'bg-slate-200'}"
-                            >
-                                <Palette
-                                    class="h-5 w-5 {isColor
-                                        ? 'text-white'
-                                        : 'text-slate-600'}"
-                                />
+                                <!-- 1. Number of Copies -->
+                                <div>
+                                    <div class="mb-2 flex items-center justify-between text-xs font-semibold text-slate-700">
+                                        <span class="flex items-center gap-1.5">
+                                            <Copy class="h-3.5 w-3.5 text-violet-600" />
+                                            Number of Copies
+                                        </span>
+                                        <span class="font-bold text-slate-900">{setting.no_of_copies}</span>
+                                    </div>
+                                    <div class="flex items-center justify-between rounded-xl bg-slate-50 p-2">
+                                        <span class="text-xs text-slate-500">Copies to print</span>
+                                        <div class="flex items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onclick={() =>
+                                                    (setting.no_of_copies = Math.max(1, setting.no_of_copies - 1))}
+                                                class="btn btn-circle btn-outline btn-xs"
+                                                aria-label="Decrease copies"
+                                            >
+                                                <Minus class="h-3 w-3" />
+                                            </button>
+                                            <span class="w-8 text-center text-sm font-bold text-slate-800">
+                                                {setting.no_of_copies}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onclick={() =>
+                                                    (setting.no_of_copies = Math.min(100, setting.no_of_copies + 1))}
+                                                class="btn btn-circle btn-outline btn-xs"
+                                                aria-label="Increase copies"
+                                            >
+                                                <Plus class="h-3 w-3" />
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- 2. Color vs Black & White -->
+                                <div>
+                                    <div class="mb-2 flex items-center justify-between text-xs font-semibold text-slate-700">
+                                        <span class="flex items-center gap-1.5">
+                                            <Palette class="h-3.5 w-3.5 text-violet-600" />
+                                            Print Color
+                                        </span>
+                                        <span class="text-xs text-slate-500">
+                                            {setting.is_color_print ? `Color (₹${pricePerPageColor}/pg)` : `B&W (₹${pricePerPageBW}/pg)`}
+                                        </span>
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <button
+                                            type="button"
+                                            onclick={() => (setting.is_color_print = false)}
+                                            class="flex items-center gap-2 rounded-xl border-2 p-2.5 text-left transition {!setting.is_color_print
+                                                ? 'border-violet-500 bg-violet-50/60 font-semibold text-violet-900'
+                                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'}"
+                                        >
+                                            <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-200 text-slate-700">
+                                                <FileStack class="h-4 w-4" />
+                                            </div>
+                                            <div class="text-xs">
+                                                <p class="font-semibold">Black & White</p>
+                                                <p class="text-[10px] text-slate-500">₹{pricePerPageBW}/page</p>
+                                            </div>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onclick={() => (setting.is_color_print = true)}
+                                            class="flex items-center gap-2 rounded-xl border-2 p-2.5 text-left transition {setting.is_color_print
+                                                ? 'border-violet-500 bg-violet-50/60 font-semibold text-violet-900'
+                                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'}"
+                                        >
+                                            <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-orange-400 to-pink-500 text-white">
+                                                <Palette class="h-4 w-4" />
+                                            </div>
+                                            <div class="text-xs">
+                                                <p class="font-semibold">Color</p>
+                                                <p class="text-[10px] text-slate-500">₹{pricePerPageColor}/page</p>
+                                            </div>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- 3. Printed Pages Selection: all, specific, odd, even -->
+                                <div>
+                                    <div class="mb-2 flex items-center justify-between text-xs font-semibold text-slate-700">
+                                        <span class="flex items-center gap-1.5">
+                                            <BookOpen class="h-3.5 w-3.5 text-violet-600" />
+                                            Printed Pages
+                                        </span>
+                                        <span class="text-xs text-violet-600 font-medium">
+                                            {getPrintedPagesForFile(file, setting)} of {getOriginalPages(file)} {getOriginalPages(file) === 1 ? 'page' : 'pages'}
+                                        </span>
+                                    </div>
+                                    <div class="grid grid-cols-4 gap-1.5">
+                                        {#each [
+                                            { id: 'all', label: 'All' },
+                                            { id: 'odd', label: 'Odd' },
+                                            { id: 'even', label: 'Even' },
+                                            { id: 'specific', label: 'Specific' },
+                                        ] as opt}
+                                            <button
+                                                type="button"
+                                                onclick={() => (setting.printed_pages = opt.id as any)}
+                                                class="rounded-lg border px-2 py-2 text-center text-xs font-medium transition {setting.printed_pages === opt.id
+                                                    ? 'border-violet-600 bg-violet-600 text-white shadow-sm'
+                                                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}"
+                                            >
+                                                {opt.label}
+                                            </button>
+                                        {/each}
+                                    </div>
+
+                                    <!-- Specific Pages Input -->
+                                    {#if setting.printed_pages === 'specific'}
+                                        <div class="mt-2.5 rounded-xl border border-violet-200 bg-violet-50/50 p-2.5 space-y-1.5">
+                                            <label for={`page-range-${index}`} class="block text-xs font-medium text-slate-700">
+                                                Page range or numbers:
+                                            </label>
+                                            <input
+                                                id={`page-range-${index}`}
+                                                type="text"
+                                                bind:value={setting.specific_pages}
+                                                placeholder="e.g. 1-3, 5, 8-10"
+                                                class="input input-sm w-full rounded-lg border border-slate-300 bg-white px-3 text-xs focus:border-violet-500 focus:outline-none"
+                                            />
+                                            <p class="text-[11px] text-slate-500">
+                                                Enter page numbers and/or page ranges separated by commas.
+                                            </p>
+                                        </div>
+                                    {/if}
+                                </div>
+
+                                <!-- File Subtotal summary footer -->
+                                <div class="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                                    <span class="text-slate-500">
+                                        {getPrintedPagesForFile(file, setting)} {getPrintedPagesForFile(file, setting) === 1 ? 'page' : 'pages'} × {setting.no_of_copies} {setting.no_of_copies === 1 ? 'copy' : 'copies'}
+                                    </span>
+                                    <span class="font-bold text-slate-800">
+                                        ₹{getCostForFile(file, setting).toFixed(2)}
+                                    </span>
+                                </div>
                             </div>
-                            <div class="flex-1 text-left">
-                                <p class="font-semibold text-slate-800">
-                                    Color Printing
-                                </p>
-                                <p class="text-sm text-slate-500">
-                                    {isColor
-                                        ? `Color • ₹${shop?.color_print_price}/page`
-                                        : `Black & White • ₹${shop?.normal_print_price}/page`}
-                                </p>
-                            </div>
-                            <ChevronRight class="h-5 w-5 text-slate-400" />
-                        </div>
-                    </button>
+                        {/if}
+                    {/each}
                 </div>
 
                 <!-- Summary Preview -->
@@ -590,13 +810,13 @@
                         >
                     </div>
                     <p class="mt-1 text-sm text-slate-500">
-                        {estimatedPages} pages × {copies} copies
+                        {files.length} {files.length === 1 ? 'file' : 'files'} • {totalJobPages} total pages
                     </p>
                 </div>
 
                 <button
                     onclick={uploadFiles}
-                    disabled={isUploading}
+                    disabled={isUploading || files.length === 0}
                     class="btn btn-lg w-full gap-2 bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-lg disabled:opacity-50"
                 >
                     {#if isUploading}
@@ -633,51 +853,62 @@
                         Order Summary
                     </h3>
 
-                    <div class="space-y-3 text-sm">
-                        <div class="flex justify-between">
-                            <span class="text-slate-600">Files</span>
-                            <span class="font-medium text-slate-800"
-                                >{printJob?.attachments?.length ||
-                                    files?.length ||
-                                    0} file(s)</span
-                            >
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-600">Total Pages</span>
-                            <span class="font-medium text-slate-800"
-                                >{printJob?.total_pages || 0}</span
-                            >
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-600">Copies</span>
-                            <span class="font-medium text-slate-800"
-                                >{printJob?.total_copies || 0}</span
-                            >
-                        </div>
-                        <div class="flex justify-between">
-                            <span class="text-slate-600">Print Type</span>
-                            <span class="font-medium text-slate-800"
-                                >{printJob?.is_color
-                                    ? 'Color'
-                                    : 'Black & White'}</span
-                            >
-                        </div>
-                        <!-- <div class="flex justify-between">
-                            <span class="text-slate-600">Double Sided</span>
-                            <span class="font-medium text-slate-800"
-                                >{printJob?.is_double_sided
-                                    ? 'Yes'
-                                    : 'No'}</span
-                            >
-                        </div> -->
+                    <!-- Attachments List Breakdown -->
+                    <div class="space-y-3 divide-y divide-slate-100">
+                        {#each printJob?.attachments || [] as attachment, i}
+                            <div class="pt-3 first:pt-0">
+                                <div class="flex items-center justify-between text-sm">
+                                    <span class="truncate font-medium text-slate-800 max-w-[200px]">
+                                        {attachment.filename}
+                                    </span>
+                                    <span class="font-semibold text-slate-800">
+                                        ₹{attachment.total_cost ?? '0.00'}
+                                    </span>
+                                </div>
+                                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                                    <span class="rounded bg-slate-100 px-1.5 py-0.5">
+                                        {attachment.no_of_copies ?? 1} {(attachment.no_of_copies ?? 1) > 1 ? 'copies' : 'copy'}
+                                    </span>
+                                    <span class="rounded px-1.5 py-0.5 {attachment.is_color_print ? 'bg-orange-100 text-orange-700' : 'bg-slate-100 text-slate-600'}">
+                                        {attachment.is_color_print ? 'Color' : 'B&W'}
+                                    </span>
+                                    <span class="rounded bg-violet-100 px-1.5 py-0.5 text-violet-700">
+                                        {attachment.printed_pages === 'specific'
+                                            ? `Pages: ${attachment.specific_pages || 'all'}`
+                                            : attachment.printed_pages === 'odd'
+                                              ? 'Odd pages'
+                                              : attachment.printed_pages === 'even'
+                                                ? 'Even pages'
+                                                : 'All pages'}
+                                    </span>
+                                    <span class="text-slate-400">
+                                        ({attachment.total_pages ?? 1} {(attachment.total_pages ?? 1) > 1 ? 'pages' : 'page'})
+                                    </span>
+                                </div>
+                            </div>
+                        {/each}
+                    </div>
 
-                        <div class="my-3 border-t border-slate-200"></div>
+                    <div class="my-4 border-t border-slate-200"></div>
 
+                    <div class="space-y-2 text-sm">
+                        <div class="flex justify-between">
+                            <span class="text-slate-600">Total Files</span>
+                            <span class="font-medium text-slate-800">
+                                {printJob?.attachments?.length || files?.length || 0}
+                            </span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-600">Total Pages to Print</span>
+                            <span class="font-medium text-slate-800">
+                                {printJob?.total_pages || totalJobPages || 0}
+                            </span>
+                        </div>
                         <div
-                            class="flex justify-between text-lg font-bold text-slate-800"
+                            class="flex justify-between pt-2 text-lg font-bold text-slate-800 border-t border-slate-100"
                         >
                             <span>Total</span>
-                            <span class="text-violet-600">₹{total}</span>
+                            <span class="text-violet-600">₹{printJob?.total_cost ?? total}</span>
                         </div>
                     </div>
                 </div>
@@ -701,52 +932,6 @@
                             Pay with Cash
                         {/if}
                     </button>
-
-                    <!-- GPay Button -->
-                    <!-- <button
-                        onclick={() => processPayment('gpay')}
-                        disabled={isProcessingPayment}
-                        class="btn btn-lg w-full gap-3 border-2 border-slate-200 bg-white text-slate-800 hover:border-violet-300 hover:bg-violet-50"
-                    >
-                        {#if isProcessingPayment}
-                            <Loader2 class="h-5 w-5 animate-spin" />
-                        {:else}
-                            <svg
-                                class="h-6 w-6"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                xmlns="http://www.w3.org/2000/svg"
-                            >
-                                <path
-                                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                                    fill="#4285F4"
-                                />
-                                <path
-                                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                                    fill="#34A853"
-                                />
-                                <path
-                                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                                    fill="#FBBC05"
-                                />
-                                <path
-                                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                                    fill="#EA4335"
-                                />
-                            </svg>
-                            Pay with Google Pay
-                        {/if}
-                    </button> -->
-
-                    <!-- UPI / Phone Pay -->
-                    <!-- <button
-                        onclick={() => processPayment('gpay')}
-                        disabled={isProcessingPayment}
-                        class="btn btn-lg w-full gap-3 border-2 border-slate-200 bg-white text-slate-800 hover:border-violet-300 hover:bg-violet-50"
-                    >
-                        <Smartphone class="h-5 w-5 text-violet-600" />
-                        Pay with UPI
-                    </button> -->
                 </div>
             </div>
         {/if}
@@ -844,16 +1029,15 @@
                         If you have collected the documents, Please delete the
                         job to free up space.
                     </p>
-                    <a
-                        href={'javascript:void(0);'}
+                    <button
+                        type="button"
                         class="btn btn-lg w-full shadow-lg bg-red-700 text-white my-2"
                         onclick={() => deleteThisJobFile()}
                     >
                         Yes, delete it.
-                    </a>
+                    </button>
                 </div>
 
-                <!--  -->
                 <div class="space-y-3">
                     <a
                         href="/"
@@ -872,126 +1056,192 @@
         {/if}
     </main>
 
-    <!-- Color Selection Bottom Sheet -->
-    {#if showColorSheet}
+    <!-- Quick File Setting Bottom Sheet (from Upload Step) -->
+    {#if showFileSettingsSheet && editingFileIndex !== null && files[editingFileIndex] && fileSettings[editingFileIndex]}
+        {@const file = files[editingFileIndex]}
+        {@const setting = fileSettings[editingFileIndex]}
         <div class="fixed inset-0 z-50">
             <!-- Backdrop -->
             <button
                 class="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
-                onclick={() => (showColorSheet = false)}
+                onclick={() => (showFileSettingsSheet = false)}
                 aria-label="Close"
             ></button>
 
             <!-- Sheet -->
             <div
-                class="absolute inset-x-0 bottom-0 animate-slide-up rounded-t-3xl bg-white p-6 shadow-2xl"
+                class="absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto animate-slide-up rounded-t-3xl bg-white p-6 shadow-2xl"
             >
-                <!-- Handle -->
-                <div
-                    class="mx-auto mb-4 h-1 w-12 rounded-full bg-slate-300"
-                ></div>
+                <div class="mx-auto max-w-lg">
+                    <!-- Handle -->
+                    <div
+                        class="mx-auto mb-4 h-1 w-12 rounded-full bg-slate-300"
+                    ></div>
 
-                <!-- Header -->
-                <div class="mb-6 flex items-center justify-between">
-                    <h3 class="text-xl font-bold text-slate-800">
-                        Print Color
-                    </h3>
-                    <button
-                        onclick={() => (showColorSheet = false)}
-                        class="btn btn-circle btn-ghost btn-sm"
-                    >
-                        <X class="h-5 w-5" />
-                    </button>
-                </div>
-
-                <!-- Options -->
-                <div class="space-y-3">
-                    <!-- Black & White Option -->
-                    <button
-                        onclick={() => {
-                            isColor = false;
-                            showColorSheet = false;
-                        }}
-                        class="flex w-full items-center gap-4 rounded-2xl border-2 p-4 transition-all {!isColor
-                            ? 'border-violet-500 bg-violet-50'
-                            : 'border-slate-200 bg-white hover:border-slate-300'}"
-                    >
-                        <div
-                            class="flex h-14 w-14 items-center justify-center rounded-xl bg-slate-200"
-                        >
-                            <FileStack class="h-7 w-7 text-slate-600" />
-                        </div>
-                        <div class="flex-1 text-left">
-                            <p class="text-lg font-semibold text-slate-800">
-                                Black & White
+                    <!-- Header -->
+                    <div class="mb-5 flex items-center justify-between">
+                        <div class="min-w-0 pr-4">
+                            <h3 class="truncate text-lg font-bold text-slate-800">
+                                {file.name}
+                            </h3>
+                            <p class="text-xs text-slate-500">
+                                {getOriginalPages(file)} original {getOriginalPages(file) === 1 ? 'page' : 'pages'} • {formatFileSize(file.size)}
                             </p>
-                            <!-- <p class="text-sm text-slate-500">₹5 per page</p> -->
                         </div>
-                        {#if !isColor}
-                            <div
-                                class="flex h-8 w-8 items-center justify-center rounded-full bg-violet-500"
-                            >
-                                <Check class="h-5 w-5 text-white" />
-                            </div>
-                        {/if}
-                    </button>
-
-                    <!-- Color Option -->
-                    <button
-                        onclick={() => {
-                            isColor = true;
-                            showColorSheet = false;
-                        }}
-                        class="flex w-full items-center gap-4 rounded-2xl border-2 p-4 transition-all {isColor
-                            ? 'border-violet-500 bg-violet-50'
-                            : 'border-slate-200 bg-white hover:border-slate-300'}"
-                    >
-                        <div
-                            class="flex h-14 w-14 items-center justify-center rounded-xl bg-gradient-to-br from-orange-400 to-pink-500"
+                        <button
+                            onclick={() => (showFileSettingsSheet = false)}
+                            class="btn btn-circle btn-ghost btn-sm"
+                            aria-label="Close"
                         >
-                            <Palette class="h-7 w-7 text-white" />
-                        </div>
-                        <div class="flex-1 text-left">
-                            <p class="text-lg font-semibold text-slate-800">
-                                Full Color
-                            </p>
-                            <!-- <p class="text-sm text-slate-500">₹15 per page</p> -->
-                        </div>
-                        {#if isColor}
-                            <div
-                                class="flex h-8 w-8 items-center justify-center rounded-full bg-violet-500"
-                            >
-                                <Check class="h-5 w-5 text-white" />
+                            <X class="h-5 w-5" />
+                        </button>
+                    </div>
+
+                    <div class="space-y-4">
+                        <!-- Copies -->
+                        <div class="rounded-xl border border-slate-200 p-3">
+                            <div class="mb-2 flex items-center justify-between text-xs font-semibold text-slate-700">
+                                <span class="flex items-center gap-1.5">
+                                    <Copy class="h-3.5 w-3.5 text-violet-600" />
+                                    Number of Copies
+                                </span>
+                                <span class="font-bold text-slate-900">{setting.no_of_copies}</span>
                             </div>
-                        {/if}
-                    </button>
+                            <div class="flex items-center justify-between rounded-lg bg-slate-50 p-2">
+                                <span class="text-xs text-slate-500">Copies</span>
+                                <div class="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onclick={() =>
+                                            (setting.no_of_copies = Math.max(1, setting.no_of_copies - 1))}
+                                        class="btn btn-circle btn-outline btn-xs"
+                                        aria-label="Decrease copies"
+                                    >
+                                        <Minus class="h-3 w-3" />
+                                    </button>
+                                    <span class="w-8 text-center text-sm font-bold text-slate-800">
+                                        {setting.no_of_copies}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onclick={() =>
+                                            (setting.no_of_copies = Math.min(100, setting.no_of_copies + 1))}
+                                        class="btn btn-circle btn-outline btn-xs"
+                                        aria-label="Increase copies"
+                                    >
+                                        <Plus class="h-3 w-3" />
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Color -->
+                        <div class="rounded-xl border border-slate-200 p-3">
+                            <div class="mb-2 flex items-center justify-between text-xs font-semibold text-slate-700">
+                                <span class="flex items-center gap-1.5">
+                                    <Palette class="h-3.5 w-3.5 text-violet-600" />
+                                    Print Color
+                                </span>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <button
+                                    type="button"
+                                    onclick={() => (setting.is_color_print = false)}
+                                    class="flex items-center gap-2 rounded-xl border-2 p-2.5 text-left transition {!setting.is_color_print
+                                        ? 'border-violet-500 bg-violet-50/60 font-semibold text-violet-900'
+                                        : 'border-slate-200 bg-white text-slate-700'}"
+                                >
+                                    <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-200 text-slate-700">
+                                        <FileStack class="h-4 w-4" />
+                                    </div>
+                                    <div class="text-xs">
+                                        <p class="font-semibold">Black & White</p>
+                                        <p class="text-[10px] text-slate-500">₹{pricePerPageBW}/page</p>
+                                    </div>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onclick={() => (setting.is_color_print = true)}
+                                    class="flex items-center gap-2 rounded-xl border-2 p-2.5 text-left transition {setting.is_color_print
+                                        ? 'border-violet-500 bg-violet-50/60 font-semibold text-violet-900'
+                                        : 'border-slate-200 bg-white text-slate-700'}"
+                                >
+                                    <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-orange-400 to-pink-500 text-white">
+                                        <Palette class="h-4 w-4" />
+                                    </div>
+                                    <div class="text-xs">
+                                        <p class="font-semibold">Color</p>
+                                        <p class="text-[10px] text-slate-500">₹{pricePerPageColor}/page</p>
+                                    </div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Printed Pages -->
+                        <div class="rounded-xl border border-slate-200 p-3">
+                            <div class="mb-2 flex items-center justify-between text-xs font-semibold text-slate-700">
+                                <span class="flex items-center gap-1.5">
+                                    <BookOpen class="h-3.5 w-3.5 text-violet-600" />
+                                    Printed Pages
+                                </span>
+                                <span class="text-xs text-violet-600 font-medium">
+                                    {getPrintedPagesForFile(file, setting)} of {getOriginalPages(file)} pages
+                                </span>
+                            </div>
+                            <div class="grid grid-cols-4 gap-1.5">
+                                {#each [
+                                    { id: 'all', label: 'All' },
+                                    { id: 'odd', label: 'Odd' },
+                                    { id: 'even', label: 'Even' },
+                                    { id: 'specific', label: 'Specific' },
+                                ] as opt}
+                                    <button
+                                        type="button"
+                                        onclick={() => (setting.printed_pages = opt.id as any)}
+                                        class="rounded-lg border px-2 py-2 text-center text-xs font-medium transition {setting.printed_pages === opt.id
+                                            ? 'border-violet-600 bg-violet-600 text-white shadow-sm'
+                                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}"
+                                    >
+                                        {opt.label}
+                                    </button>
+                                {/each}
+                            </div>
+
+                            {#if setting.printed_pages === 'specific'}
+                                <div class="mt-2.5 rounded-xl border border-violet-200 bg-violet-50/50 p-2.5 space-y-1.5">
+                                    <label for="modal-page-range" class="block text-xs font-medium text-slate-700">
+                                        Page numbers or ranges:
+                                    </label>
+                                    <input
+                                        id="modal-page-range"
+                                        type="text"
+                                        bind:value={setting.specific_pages}
+                                        placeholder="e.g. 1-3, 5, 8-10"
+                                        class="input input-sm w-full rounded-lg border border-slate-300 bg-white px-3 text-xs focus:border-violet-500 focus:outline-none"
+                                    />
+                                </div>
+                            {/if}
+                        </div>
+
+                        <!-- Cost summary & Done button -->
+                        <div class="flex items-center justify-between rounded-xl bg-slate-100 px-4 py-3 text-sm">
+                            <span class="text-slate-600">Cost for this file</span>
+                            <span class="font-bold text-slate-900">
+                                ₹{getCostForFile(file, setting).toFixed(2)}
+                            </span>
+                        </div>
+
+                        <button
+                            type="button"
+                            onclick={() => (showFileSettingsSheet = false)}
+                            class="btn btn-primary w-full"
+                        >
+                            Done
+                        </button>
+                    </div>
                 </div>
             </div>
-        </div>
-    {/if}
-
-    <!-- Double-sided pricing and selection are temporarily disabled. -->
-
-    {#if false && currentStep === 'upload' && cachedPrintJobs.length > 0}
-        <div class="fixed inset-x-0 bottom-0 z-40 px-4 pb-4">
-            <button
-                type="button"
-                class="mx-auto flex w-full max-w-lg items-center justify-between rounded-2xl bg-slate-900 px-5 py-4 text-left text-white shadow-2xl"
-                onclick={() => (showCachedJobs = true)}
-            >
-                <span>
-                    <span class="block text-sm font-semibold">
-                        {cachedPrintJobs.length} saved print job{cachedPrintJobs.length ===
-                        1
-                            ? ''
-                            : 's'}
-                    </span>
-                    <span class="mt-1 block text-xs text-slate-300">
-                        View jobs saved on this device
-                    </span>
-                </span>
-                <ChevronRight class="h-5 w-5" />
-            </button>
         </div>
     {/if}
 
